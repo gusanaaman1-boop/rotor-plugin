@@ -21,7 +21,8 @@ ROOT="$PWD"
 DIST="$ROOT/dist"
 WINCI="$ROOT/build-win-ci"
 
-VERSION=$(grep -E '^project\(Rotor VERSION' CMakeLists.txt | awk '{print $3}')
+# sed capture, not awk $3: the project line ends in ')' and awk would keep it
+VERSION=$(sed -nE 's/^project\(Rotor VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
 [ -n "$VERSION" ] || { echo "could not read the version from CMakeLists.txt"; exit 1; }
 
 echo "ROTOR $VERSION - delivery"
@@ -78,10 +79,12 @@ chmod +x "$STAGE_MAC/ROTOR-$VERSION-macOS/"*.command
 ( cd "$STAGE_MAC" && zip -qry "$DIST/ROTOR-$VERSION-macOS.zip" "ROTOR-$VERSION-macOS" )
 rm -rf "$STAGE_MAC"
 
-# verify by reading it back
-unzip -l "$DIST/ROTOR-$VERSION-macOS.zip" | grep -q "ROTOR.vst3/Contents/MacOS/ROTOR" \
+# verify by reading it back. Plain grep >/dev/null, NOT grep -q: -q exits on
+# the first match, unzip catches SIGPIPE, and pipefail turns success into
+# failure.
+unzip -l "$DIST/ROTOR-$VERSION-macOS.zip" | grep "ROTOR.vst3/Contents/MacOS/ROTOR" >/dev/null \
     || { echo "the macOS zip is missing the VST3 payload"; exit 1; }
-unzip -l "$DIST/ROTOR-$VERSION-macOS.zip" | grep -q "ROTOR.component/Contents/MacOS/ROTOR" \
+unzip -l "$DIST/ROTOR-$VERSION-macOS.zip" | grep "ROTOR.component/Contents/MacOS/ROTOR" >/dev/null \
     || { echo "the macOS zip is missing the AU payload"; exit 1; }
 echo "  ok  $DIST/ROTOR-$VERSION-macOS.zip"
 
@@ -120,7 +123,7 @@ EOF
     ( cd "$STAGE_WIN" && zip -qry "$DIST/ROTOR-$VERSION-Windows-Setup.zip" "ROTOR-$VERSION-Windows" )
     rm -rf "$STAGE_WIN"
 
-    unzip -l "$DIST/ROTOR-$VERSION-Windows-Setup.zip" | grep -q "windows.exe" \
+    unzip -l "$DIST/ROTOR-$VERSION-Windows-Setup.zip" | grep "windows.exe" >/dev/null \
         || { echo "the Windows zip is missing the installer"; exit 1; }
     echo "  ok  $DIST/ROTOR-$VERSION-Windows-Setup.zip"
 fi
