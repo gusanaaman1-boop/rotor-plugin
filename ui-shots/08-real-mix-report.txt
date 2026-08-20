@@ -1,0 +1,7 @@
+ROTOR report on: Tech_House_Synth_Loop_59_125bpm_G_BODTH + Tech_House_Drum_Loop_03_125bpm_BODTH + House - Bass Loop G# Major_124bpm_WTMM
+----------------------------------------
+MONO HEALTH   : 100 / 100
+WIDE CORR     : 0.99
+LOW <200Hz    : 1.00
+DIAGNOSIS     : ALIGNED - polarity ok, no offset
+TOP ISSUES    : nothing worth flagging

@@ -1,0 +1,232 @@
+#  ROTOR — the Windows build, on a machine that has a Windows compiler.
+#
+#  What it produces, every time it runs:
+#
+#      ROTOR-<version>-windows.exe     a real installer, needs no tools
+#      ROTOR-<version>-windows-VST3    the raw bundle, for hand placement
+#
+#  and it refuses to produce either unless all 220 engine checks pass with
+#  MSVC. The Mac can prove ROTOR is correct with clang, and cannot prove it
+#  compiles at all with Microsoft's compiler.
+#
+#  Nothing here starts by itself: run it from the Actions tab ("Run workflow")
+#  or push a v* tag. Same discipline as the ISO workflow this is adapted from.
+
+name: Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Where to build"
+        type: choice
+        # windows-2022, not windows-latest: "latest" now means Visual Studio
+        # 2026, and ROTOR's users build with VS 2022.
+        default: windows-2022
+        options: [windows-2022, windows-latest, self-hosted]
+      release:
+        description: "Attach the installer to a GitHub release"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write        # only so a tagged run can attach the installer
+
+env:
+  # JUCE 9, the exact commit every ROTOR build on every machine uses — the
+  # same pin as the rest of the Naaman plugins.
+  JUCE_COMMIT: 857aab9c4eb3084af639a380a693dcec7d728b73
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'windows-2022' }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out ROTOR
+        uses: actions/checkout@v4
+
+      # Into ./JUCE, CMakeLists' fallback when there is no ~/JUCE.
+      - name: Check out JUCE (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: ${{ env.JUCE_COMMIT }}
+          path: JUCE
+          fetch-depth: 1
+
+      - name: Read the version from CMakeLists
+        id: ver
+        shell: pwsh
+        run: |
+          $line = Select-String -Path CMakeLists.txt -Pattern '^project\(Rotor VERSION ([0-9.]+)' |
+                  Select-Object -First 1
+          if (-not $line) { throw "Could not read the version out of CMakeLists.txt" }
+          $v = $line.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "ROTOR $v"
+
+      # Name the generator rather than let CMake guess — but only when the
+      # named one is actually installed (windows-latest ships VS 2026).
+      - name: Configure
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $gen = ""
+          if (Test-Path $vswhere) {
+            $vs2022 = & $vswhere -products * -version "[17.0,18.0)" -property installationPath
+            if ($vs2022) { $gen = "Visual Studio 17 2022" }
+          }
+          if ($gen) {
+            Write-Host "generator: $gen"
+            cmake -S . -B build -G $gen -A x64 -DROTOR_COPY_AFTER_BUILD=OFF
+          } else {
+            Write-Host "Visual Studio 2022 is not on this runner - using CMake's default generator."
+            cmake -S . -B build -A x64 -DROTOR_COPY_AFTER_BUILD=OFF
+          }
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+
+      - name: Build the plug-in and the test suite
+        shell: pwsh
+        run: |
+          cmake --build build --config Release `
+                --target Rotor_VST3 Rotor_Standalone RotorTest `
+                --parallel
+
+      # Built is not the same as present — check the payload inside the
+      # bundle, not the folder.
+      - name: Check the artefacts exist
+        shell: pwsh
+        run: |
+          $need = @(
+            "build\Rotor_artefacts\Release\VST3\ROTOR.vst3\Contents\x86_64-win\ROTOR.vst3",
+            "build\Rotor_artefacts\Release\Standalone\ROTOR.exe"
+          )
+          $missing = @($need | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) {
+            Get-ChildItem -Recurse build\Rotor_artefacts | Select-Object -First 60 FullName
+            $missing | ForEach-Object { Write-Host "  MISSING  $_" }
+            throw "the build reported success but $($missing.Count) artefact(s) are not there"
+          }
+          $need | ForEach-Object { Write-Host "  ok  $_" }
+
+      - name: 220 engine checks, with MSVC
+        shell: pwsh
+        run: .\build\RotorTest_artefacts\Release\RotorTest.exe
+
+      - name: Find or install Inno Setup 6
+        id: inno
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "Inno Setup not found; installing it."
+            choco install innosetup --no-progress -y
+            $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "Inno Setup 6 is still not available." }
+          Write-Host "  using $iscc"
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+
+      - name: Pack the installer
+        shell: pwsh
+        run: |
+          $src  = "$pwd\build\Rotor_artefacts\Release"
+          $icon = "$pwd\build\Rotor_artefacts\JuceLibraryCode\icon.ico"
+          $args = @("/Q", "/DAppVersion=${{ steps.ver.outputs.version }}", "/DSrcRoot=$src")
+          if (Test-Path $icon) { $args += "/DRotorIcon=$icon" }
+          $args += "packaging\ROTOR.iss"
+          & "${{ steps.inno.outputs.iscc }}" @args
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup refused (exit $LASTEXITCODE)" }
+
+      - name: Check the installer is not empty
+        shell: pwsh
+        run: |
+          $exe = "dist\ROTOR-${{ steps.ver.outputs.version }}-windows.exe"
+          if (-not (Test-Path $exe)) { throw "no installer at $exe" }
+          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          if ((Get-Item $exe).Length -lt 2MB) { throw "the installer is only $mb MB — it is empty" }
+          Write-Host "  ok  $exe  ($mb MB)"
+
+      # An installer that was built is not an installer that works. Run it for
+      # real and check what landed on disk, not the exit code.
+      - name: Install it, for real
+        shell: pwsh
+        run: |
+          $exe = "dist\ROTOR-${{ steps.ver.outputs.version }}-windows.exe"
+          Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Write-Host "installer exit code: $LASTEXITCODE"
+
+          $vst3 = "${env:CommonProgramFiles}\VST3\ROTOR.vst3\Contents\x86_64-win\ROTOR.vst3"
+          $app  = "${env:ProgramFiles}\Naaman\ROTOR\ROTOR.exe"
+          $doc  = "${env:ProgramFiles}\Naaman\ROTOR\DESIGN.md"
+
+          $bad = @()
+          foreach ($f in @($vst3, $app, $doc)) {
+            if (Test-Path $f) {
+              Write-Host ("  ok       {0}  ({1:N0} bytes)" -f $f, (Get-Item $f).Length)
+            } else {
+              Write-Host "  MISSING  $f"
+              $bad += $f
+            }
+          }
+          if ($bad.Count -gt 0) { throw "the installer ran and did not install $($bad.Count) of its files" }
+          if ((Get-Item $vst3).Length -lt 1MB) { throw "the installed VST3 is too small to be real" }
+
+      - name: Uninstall it, and check nothing is left
+        shell: pwsh
+        run: |
+          $unins = Get-ChildItem "${env:ProgramFiles}\Naaman\ROTOR" -Filter "unins*.exe" |
+                   Select-Object -First 1
+          if (-not $unins) { throw "the install left no uninstaller" }
+
+          Start-Process -FilePath $unins.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep -Seconds 5   # Inno's uninstaller detaches a helper to delete itself
+
+          $left = @()
+          foreach ($f in @("${env:CommonProgramFiles}\VST3\ROTOR.vst3",
+                           "${env:ProgramFiles}\Naaman\ROTOR\ROTOR.exe")) {
+            if (Test-Path $f) { $left += $f }
+          }
+          if ($left.Count -gt 0) {
+            $left | ForEach-Object { Write-Host "  LEFT BEHIND  $_" }
+            throw "the uninstaller left $($left.Count) item(s) on disk"
+          }
+          Write-Host "  ok  installed and removed cleanly"
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ROTOR-${{ steps.ver.outputs.version }}-windows-installer
+          path: dist/ROTOR-${{ steps.ver.outputs.version }}-windows.exe
+          if-no-files-found: error
+
+      - name: Upload the raw VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: ROTOR-${{ steps.ver.outputs.version }}-windows-VST3
+          path: build/Rotor_artefacts/Release/VST3/ROTOR.vst3/**
+          if-no-files-found: error
+
+      - name: Attach it to the release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $exe = "dist\ROTOR-${{ steps.ver.outputs.version }}-windows.exe"
+          if (-not (gh release view $tag 2>$null)) {
+            gh release create $tag --title "ROTOR $tag" --notes "Windows installer, built and tested by CI."
+          }
+          gh release upload $tag $exe --clobber

@@ -1,0 +1,17 @@
+ROTOR - per-band phase correlation meter
+========================================
+
+What this installs, and where:
+
+  VST3 plug-in  ->  C:\Program Files\Common Files\VST3\ROTOR.vst3
+                    (Cubase, Live, Reaper and Bitwig all scan this folder)
+
+  Standalone    ->  C:\Program Files\Naaman\ROTOR\ROTOR.exe
+                    (optional - runs without a DAW)
+
+After installing, rescan your plug-ins or restart the DAW.
+ROTOR appears under Naaman > ROTOR.
+
+ROTOR is an analysis plug-in: it changes nothing in your audio.
+Put it on the master bus or on a kick+bass group and it shows, per
+frequency band, where your mix collapses in mono - and what to do about it.

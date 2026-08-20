@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ROTOR — per-band phase correlation · v0.1 wireframe</title>
+<style>
+:root{
+  --bg:#0a0d12; --panel:#0f141a; --panel2:#141a22; --line:#1d242d; --line2:#262f3a;
+  --text:#dde4ec; --dim:#6f7c8a; --faint:#3a4550;
+  --az:#3fa9ff; --azDim:#123049; --azGlow:rgba(63,169,255,.45);
+  --red:#ff3d51; --redDim:#3d141b;
+  --amber:#ffb84d; --green:#3fd98c;
+}
+*{box-sizing:border-box;font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+body{margin:0;background:#05070a;color:var(--text);display:flex;justify-content:center;padding:34px 0}
+.plugin{width:1180px;background:var(--bg);border:1px solid #161d25;border-radius:6px;
+        box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden}
+
+/* ---------------- header ---------------- */
+.hdr{display:flex;align-items:center;gap:12px;padding:12px 16px;
+     background:#0d1218;border-bottom:1px solid var(--line)}
+.brand b{font-size:17px;letter-spacing:.34em;color:var(--text)}
+.brand b em{font-style:normal;color:var(--az);text-shadow:0 0 12px var(--azGlow)}
+.brand i{display:block;font-style:normal;font-size:7px;letter-spacing:.3em;color:var(--dim);margin-top:3px}
+.sep{width:1px;height:22px;background:var(--line)}
+.b{padding:5px 10px;border:1px solid var(--line);border-radius:4px;background:#0b1016;
+   color:var(--dim);font-size:9px;letter-spacing:.14em;cursor:pointer;white-space:nowrap;user-select:none}
+.b:hover{color:var(--text);border-color:var(--line2)}
+.b.on{color:var(--az);border-color:var(--azDim);background:#0a141c}
+.dd{padding:4px 8px;border:1px solid var(--line);border-radius:4px;background:#0b1016;cursor:pointer;white-space:nowrap}
+.dd u{text-decoration:none;color:var(--dim);font-size:8px;letter-spacing:.16em;margin-right:6px}
+.dd s{text-decoration:none;color:var(--text);font-size:9px;letter-spacing:.1em}
+.dd i{color:var(--faint);font-style:normal;margin-left:5px;font-size:8px}
+.spring{flex:1}
+.phase2{padding:5px 12px;border:1px dashed #2a3340;border-radius:4px;color:var(--faint);
+        font-size:9px;letter-spacing:.16em;user-select:none}
+.phase2 b{color:#4a5866;font-weight:600}
+
+/* ---------------- readout row ---------------- */
+.rrow{display:flex;align-items:center;gap:16px;padding:7px 16px;
+      background:#080b10;border-bottom:1px solid var(--line);min-height:30px}
+.rd{font-size:9px;letter-spacing:.12em;color:var(--dim)}
+.rd b{color:var(--text);font-weight:600}
+.rd b.pos{color:var(--az)} .rd b.neg{color:var(--red)}
+#hover{flex:1;text-align:right;color:var(--faint)}
+#hover b{color:var(--text)}
+
+/* ---------------- main: graph + side panel ---------------- */
+.main{display:flex;align-items:stretch;background:#070a0e}
+.graphwrap{flex:1;position:relative}
+#graph{display:block;width:100%;height:430px;cursor:crosshair}
+.side{width:288px;border-left:1px solid var(--line);background:#0b0f15;
+      display:flex;flex-direction:column;padding:14px 14px 10px;gap:12px}
+.sh{font-size:8px;letter-spacing:.22em;color:var(--dim)}
+
+/* health score */
+.score{display:flex;align-items:center;gap:14px}
+.score .num{font-size:44px;font-weight:700;line-height:1;letter-spacing:-.02em}
+.score .num.good{color:var(--green);text-shadow:0 0 16px rgba(63,217,140,.35)}
+.score .num.mid{color:var(--amber);text-shadow:0 0 16px rgba(255,184,77,.3)}
+.score .num.bad{color:var(--red);text-shadow:0 0 16px rgba(255,61,81,.35)}
+.score .cap{font-size:8px;letter-spacing:.14em;color:var(--dim);line-height:1.7}
+.score .cap b{color:var(--text)}
+
+/* issues */
+.iss{border:1px solid var(--line);border-radius:5px;background:#0a0e14;padding:8px 10px}
+.iss .top{display:flex;align-items:baseline;gap:8px;font-size:9px;letter-spacing:.08em}
+.iss .rank{color:var(--faint);font-size:8px}
+.iss .f{color:var(--text);font-weight:600}
+.iss .loss{margin-left:auto;font-weight:600}
+.iss .sub{margin-top:5px;font-size:8px;letter-spacing:.1em;color:var(--dim);line-height:1.7}
+.iss .sub b{color:#aab6c2;font-weight:600}
+.iss.sev{border-color:#3d1b21} .iss.sev .loss{color:var(--red)}
+.iss.chk{border-color:#3a2f1c} .iss.chk .loss{color:var(--amber)}
+.iss.min .loss{color:var(--dim)}
+.iss .act{display:inline-block;margin-top:4px;padding:2px 7px;border-radius:3px;
+          font-size:7.5px;letter-spacing:.14em}
+.iss.sev .act{background:var(--redDim);color:#ff8a97}
+.iss.chk .act{background:#33291433;color:var(--amber);border:1px solid #3a2f1c}
+.iss.min .act{background:#10161d;color:var(--dim)}
+
+/* diagnosis */
+.diag{border-top:1px solid var(--line);padding-top:10px;font-size:8px;letter-spacing:.12em;
+      color:var(--dim);line-height:1.9;margin-top:auto}
+.diag b{color:var(--text)} .diag b.ok{color:var(--green)}
+
+/* ---------------- bottom: wideband meters ---------------- */
+.wb{display:flex;align-items:center;gap:18px;padding:12px 16px;background:#080b10;border-top:1px solid var(--line)}
+.wm{flex:1}
+.wm .lbl{display:flex;justify-content:space-between;font-size:8px;letter-spacing:.18em;color:var(--dim);margin-bottom:5px}
+.wm .lbl b{color:var(--text)}
+.track{position:relative;height:10px;background:#05080c;border:1px solid #131a22;border-radius:5px;overflow:hidden}
+.track .zero{position:absolute;left:50%;top:0;bottom:0;width:1px;background:#232d38}
+.track .fill{position:absolute;top:1px;bottom:1px;border-radius:4px}
+.ticks{display:flex;justify-content:space-between;font-size:7px;color:var(--faint);margin-top:3px;letter-spacing:.1em}
+
+/* ---------------- footer ---------------- */
+.ftr{display:flex;align-items:center;justify-content:space-between;padding:9px 16px;
+     background:#0d1218;border-top:1px solid var(--line);font-size:8px;letter-spacing:.2em;color:var(--faint)}
+.ftr b{color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="plugin">
+
+  <div class="hdr">
+    <div class="brand"><b>ROT<em>O</em>R</b><i>PER-BAND PHASE CORRELATION</i></div>
+    <div class="sep"></div>
+    <div class="dd" id="ddPos"><u>POSITION</u><s id="posVal">MASTER</s><i>▾</i></div>
+    <div class="dd" id="ddMode"><u>SOURCE</u><s id="modeVal">STEREO L/R</s><i>▾</i></div>
+    <div class="dd" id="ddRes"><u>BANDS</u><s id="resVal">1/6 OCT · 60</s><i>▾</i></div>
+    <div class="sep"></div>
+    <div class="b on" id="bAvg">AVG</div>
+    <div class="b on" id="bHold">HOLD</div>
+    <div class="b" id="bFreeze">FREEZE</div>
+    <div class="b" id="bCoh">COH DIM</div>
+    <div class="spring"></div>
+    <div class="phase2">⟳ ROTATE · <b>PHASE 2</b></div>
+  </div>
+
+  <div class="rrow">
+    <span class="rd">WIDE <b id="rWide" class="pos">+0.71</b></span>
+    <span class="rd">LOW &lt;200Hz <b id="rLow" class="pos">+0.93</b></span>
+    <span class="rd">WORST MONO LOSS <b id="rLoss" class="neg">—</b></span>
+    <span class="rd" id="hover">hover a band for details</span>
+  </div>
+
+  <div class="main">
+    <div class="graphwrap"><canvas id="graph"></canvas></div>
+
+    <div class="side">
+      <div>
+        <div class="sh">MONO HEALTH</div>
+        <div class="score" style="margin-top:8px">
+          <div class="num mid" id="scNum">74</div>
+          <div class="cap" id="scCap"><b>MOSTLY MONO-SAFE</b><br>1 COLLISION IN THE LOWS</div>
+        </div>
+      </div>
+
+      <div class="sh" style="margin-top:2px">TOP ISSUES · BY ENERGY × MONO LOSS</div>
+      <div id="issues" style="display:flex;flex-direction:column;gap:8px"></div>
+
+      <div class="diag" id="diag">
+        LOW-BAND DIAGNOSIS<br>
+        <b>TIME OFFSET — R LAGS ≈0.4 ms</b><br>
+        POLARITY <b class="ok">OK</b> · FIX: NUDGE, DON'T FLIP
+      </div>
+    </div>
+  </div>
+
+  <div class="wb">
+    <div class="wm">
+      <div class="lbl"><span>WIDEBAND CORRELATION</span><b id="wbVal">+0.71</b></div>
+      <div class="track"><div class="zero"></div><div class="fill" id="wbFill"></div></div>
+      <div class="ticks"><span>-1</span><span>-0.5</span><span>0</span><span>+0.5</span><span>+1</span></div>
+    </div>
+    <div class="wm">
+      <div class="lbl"><span>LOW BAND &lt;200Hz</span><b id="lowVal">+0.93</b></div>
+      <div class="track"><div class="zero"></div><div class="fill" id="lowFill"></div></div>
+      <div class="ticks"><span>-1</span><span>-0.5</span><span>0</span><span>+0.5</span><span>+1</span></div>
+    </div>
+  </div>
+
+  <div class="ftr">
+    <span><b>ROTOR</b> v0.1 · DESIGN WIREFRAME · ANALYSIS ONLY — ZERO LATENCY PASSTHROUGH</span>
+    <span>FFT 4096 · HANN · 50% OVERLAP · 48k</span>
+  </div>
+</div>
+
+<script>
+/* ---------- band layout: 1/6 octave, 20 Hz .. 20 kHz ---------- */
+const FMIN=20, FMAX=20000;
+const NB=60;
+const bands=[];
+for(let i=0;i<NB;i++){
+  const f0=FMIN*Math.pow(FMAX/FMIN,i/NB);
+  const f1=FMIN*Math.pow(FMAX/FMIN,(i+1)/NB);
+  bands.push({f0,f1,fc:Math.sqrt(f0*f1),corr:0,coh:1,disp:0,hold:1,energy:0});
+}
+
+/* ---------- fake mix model (demo data) ---------- */
+function target(fc,t){
+  const lg=Math.log10(fc);
+  let base;
+  if(fc<60)        base=0.55+0.3*Math.sin(t*2.2);         // kick/sub collision zone
+  else if(fc<150)  base=0.62+0.25*Math.sin(t*1.8+2);
+  else if(fc<400)  base=0.80;
+  else if(fc<1200) base=0.55+0.25*Math.sin(t*0.4+lg*7);
+  else if(fc<3500) base=0.15+0.35*Math.sin(t*0.6+lg*11);  // reverb zone
+  else             base=0.45+0.2*Math.sin(t*0.3+lg*5);
+  return Math.max(-1,Math.min(1,base+0.18*Math.sin(t*1.7+lg*23)));
+}
+function coherence(fc){
+  if(fc<200) return 0.95;
+  if(fc<1000) return 0.75;
+  if(fc<4000) return 0.45;
+  return 0.6;
+}
+function energyOf(fc){                       // relative band energy 0..1 (demo: bass-heavy mix)
+  if(fc<40)  return 0.75;
+  if(fc<100) return 1.0;
+  if(fc<300) return 0.7;
+  if(fc<1000)return 0.5;
+  if(fc<4000)return 0.4;
+  if(fc<10000)return 0.25;
+  return 0.12;
+}
+/* mono loss in dB for equal-energy channels at correlation c */
+function monoLossDb(c){ return 10*Math.log10(Math.max(1e-4,(1+c)/2)); }
+
+/* ---------- instrument heuristics ---------- */
+function suspect(fc,pos){
+  if(pos==='group'){                          // KICK+BASS GROUP: only two suspects
+    if(fc<45)  return 'SUB / 808 TAIL';
+    if(fc<110) return 'KICK vs BASS';
+    if(fc<300) return 'BASS BODY vs KICK KNOCK';
+    return 'GROUP SPILL (HP THIS?)';
+  }
+  if(fc<45)  return 'SUB / 808';
+  if(fc<110) return 'KICK vs BASS';
+  if(fc<300) return 'BASS BODY / SNARE BODY';
+  if(fc<900) return 'GUITARS / SYNTH BODY';
+  if(fc<4500)return 'VOCAL / LEADS / VERB';
+  return 'HATS / AIR / WIDENER';
+}
+
+/* ---------- canvas ---------- */
+const cv=document.getElementById('graph'), ctx=cv.getContext('2d');
+const W=890,H=430;
+const DPR=window.devicePixelRatio||1;
+cv.width=W*DPR; cv.height=H*DPR; cv.style.height=H+'px'; ctx.scale(DPR,DPR);
+const PADL=10,PADR=42,PADT=14,PADB=26;
+const GW=W-PADL-PADR, GH=H-PADT-PADB;
+const yOf=c=>PADT+GH*(1-(c+1)/2);
+const y0=yOf(0);
+const xOf=i=>PADL+GW*i/NB;
+const bw=GW/NB;
+
+let cohDim=false, freeze=false, avg=true, hold=true, hoverIdx=-1, pos='master';
+let t=0;
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#131a22';ctx.lineWidth=1;ctx.fillStyle='#4a5866';
+  ctx.font='8px Menlo';ctx.textAlign='left';
+  [[1,'+1'],[0.5,'+0.5'],[0,'0'],[-0.5,'-0.5'],[-1,'-1']].forEach(([c,l])=>{
+    const y=Math.round(yOf(c))+0.5;
+    ctx.beginPath();ctx.moveTo(PADL,y);ctx.lineTo(W-PADR,y);ctx.stroke();
+    ctx.fillText(l,W-PADR+8,y+3);
+  });
+  ctx.textAlign='center';
+  [50,100,200,500,1000,2000,5000,10000,20000].forEach(f=>{
+    const x=Math.round(PADL+GW*Math.log(f/FMIN)/Math.log(FMAX/FMIN))+0.5;
+    ctx.strokeStyle='#10161d';
+    ctx.beginPath();ctx.moveTo(x,PADT);ctx.lineTo(x,PADT+GH);ctx.stroke();
+    ctx.fillText(f>=1000?(f/1000)+' kHz':f+' Hz',x,H-8);
+  });
+  ctx.strokeStyle='#232d38';
+  ctx.beginPath();ctx.moveTo(PADL,Math.round(y0)+0.5);ctx.lineTo(W-PADR,Math.round(y0)+0.5);ctx.stroke();
+
+  bands.forEach((b,i)=>{
+    const c=b.disp, x=xOf(i)+1, w=bw-2;
+    const a=cohDim?0.2+0.8*b.coh:1;
+    if(c>=0){
+      const g=ctx.createLinearGradient(0,yOf(c),0,y0);
+      g.addColorStop(0,`rgba(63,169,255,${a})`);g.addColorStop(1,`rgba(63,169,255,${0.55*a})`);
+      ctx.fillStyle=g; ctx.fillRect(x,yOf(c),w,y0-yOf(c));
+    }else{
+      const g=ctx.createLinearGradient(0,y0,0,yOf(c));
+      g.addColorStop(0,`rgba(255,61,81,${0.55*a})`);g.addColorStop(1,`rgba(255,61,81,${a})`);
+      ctx.fillStyle=g; ctx.fillRect(x,y0,w,yOf(c)-y0);
+    }
+    if(hold && b.hold<b.disp-0.02){           // worst-moment marker (peak hold)
+      const y=Math.round(yOf(b.hold))+0.5;
+      ctx.strokeStyle=b.hold<0?'rgba(255,61,81,.9)':'rgba(221,228,236,.55)';
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w,y);ctx.stroke();
+    }
+    if(i===hoverIdx){
+      ctx.strokeStyle='#dde4ec';ctx.lineWidth=1;
+      ctx.strokeRect(x-0.5,PADT+0.5,w+1,GH-1);
+    }
+  });
+}
+
+/* ---------- issues + score ---------- */
+function fmt(v){return (v>=0?'+':'')+v.toFixed(2);}
+function fmtF(f){return f>=1000?(f/1000).toFixed(f<10000?2:1)+' kHz':Math.round(f)+' Hz';}
+function fmtDb(d){return d.toFixed(1)+' dB';}
+
+function refreshPanel(){
+  /* severity = energy × mono loss × coherence (loss only counts when reading is trustworthy) */
+  const scored=bands.map((b,i)=>{
+    const loss=-monoLossDb(b.disp);           // positive dB lost
+    return {i,b,loss,sev:b.energy*loss*(0.3+0.7*b.coh)};
+  });
+
+  /* merge adjacent flagged bands into one issue region (one problem ≠ six bars) */
+  const clusters=[];
+  let cur=null;
+  scored.forEach(s=>{
+    if(s.sev>0.5){
+      if(cur&&s.i===cur.last+1){ cur.last=s.i; if(s.sev>cur.sev){cur.sev=s.sev;cur.worst=s;} }
+      else{ cur={first:s.i,last:s.i,sev:s.sev,worst:s}; clusters.push(cur); }
+    }else cur=null;
+  });
+  const top=clusters.sort((a,z)=>z.sev-a.sev).slice(0,3)
+    .map(c=>({...c.worst, f0:bands[c.first].f0, f1:bands[c.last].f1, sev:c.sev}));
+  const el=document.getElementById('issues');
+  el.innerHTML=top.map((s,r)=>{
+    const cls=s.sev>2.2?'sev':(s.sev>0.9?'chk':'min');
+    const tag=s.sev>2.2?'● SEVERE':(s.sev>0.9?'● CHECK':'● MINOR');
+    const wide=s.b.coh<0.55;
+    const act=wide?'LIKELY INTENDED WIDTH — LEAVE IT'
+             :(s.b.disp<-0.6?'FIX: FLIP POLARITY ø'
+             :(s.b.fc<300?'FIX: NUDGE TIMING / MONO-IZE':'FIX: CHECK LAYER PHASE'));
+    return `<div class="iss ${cls}">
+      <div class="top"><span class="rank">#${r+1}</span><span class="f">${fmtF(s.f0)} – ${fmtF(s.f1)}</span>
+        <span class="loss">-${fmtDb(s.loss)} MONO</span></div>
+      <div class="sub">${tag} · SUSPECT: <b>${suspect(s.b.fc,pos)}</b><br><span class="act">${act}</span></div>
+    </div>`;
+  }).join('');
+
+  /* health score: 100 minus weighted losses */
+  const totE=bands.reduce((s,b)=>s+b.energy,0);
+  const wLoss=bands.reduce((s,b)=>s+b.energy*(-monoLossDb(b.disp))*(0.3+0.7*b.coh),0)/totE;
+  const score=Math.max(0,Math.min(100,Math.round(100-wLoss*22)));
+  const n=document.getElementById('scNum');
+  n.textContent=score;
+  n.className='num '+(score>=85?'good':score>=60?'mid':'bad');
+  const sevCount=top.filter(s=>s.sev>2.2).length;
+  document.getElementById('scCap').innerHTML=
+    score>=85?'<b>MONO-SAFE</b><br>NO REAL COLLISIONS'
+    :score>=60?`<b>MOSTLY MONO-SAFE</b><br>${sevCount||1} COLLISION${sevCount>1?'S':''} TO CHECK`
+    :`<b>MONO TROUBLE</b><br>${sevCount} SEVERE COLLISION${sevCount>1?'S':''}`;
+
+  /* worst mono loss readout */
+  const rl=document.getElementById('rLoss');
+  if(top.length){
+    rl.textContent='-'+fmtDb(top[0].loss)+' @ '+fmtF(top[0].b.fc);
+    rl.className=top[0].loss>3?'neg':'pos';
+  }else{rl.textContent='NONE';rl.className='pos';}
+}
+
+/* ---------- animation ---------- */
+let lastTs=null, seeded=false, panelT=0;
+function tick(ts){
+  const dt=lastTs==null?1/60:Math.min(0.5,(ts-lastTs)/1000);
+  lastTs=ts;
+  t+=dt;
+  bands.forEach(b=>{b.energy=energyOf(b.fc);});
+  if(!seeded){seeded=true;bands.forEach(b=>{b.disp=target(b.fc,t);b.hold=b.disp;});refreshPanel();}
+  if(!freeze){
+    const tau=avg?0.5:0.12;
+    const k=1-Math.exp(-dt/tau);
+    bands.forEach(b=>{
+      b.corr=target(b.fc,t);
+      b.coh=Math.max(0,Math.min(1,coherence(b.fc)+0.1*Math.sin(t+b.fc)));
+      b.disp+=(b.corr-b.disp)*k;
+      /* peak hold: capture worst, release ~6 s */
+      b.hold=Math.min(b.hold+dt*0.33,b.disp);
+      if(b.corr<b.hold)b.hold=b.corr;
+    });
+    const wide=bands.reduce((s,b)=>s+b.disp*b.energy,0)/bands.reduce((s,b)=>s+b.energy,0);
+    const lows=bands.filter(b=>b.fc<200);
+    const low=lows.reduce((s,b)=>s+b.disp,0)/lows.length;
+    setVal('rWide',wide);setVal('rLow',low);
+    setBar('wbFill','wbVal',wide);setBar('lowFill','lowVal',low);
+    panelT+=dt;
+    if(panelT>0.7){panelT=0;refreshPanel();}   // panel updates slower than bars — readable
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+function setVal(id,v){const e=document.getElementById(id);e.textContent=fmt(v);e.className=v<0?'neg':'pos';}
+function setBar(fid,vid,v){
+  const f=document.getElementById(fid);
+  const pct=Math.abs(v)*50;
+  f.style.left=v>=0?'50%':(50-pct)+'%';
+  f.style.width=pct+'%';
+  f.style.background=v>=0?'var(--az)':'var(--red)';
+  f.style.boxShadow=v>=0?'0 0 8px var(--azGlow)':'0 0 8px rgba(255,61,81,.4)';
+  document.getElementById(vid).textContent=fmt(v);
+}
+
+/* ---------- interaction ---------- */
+cv.addEventListener('mousemove',e=>{
+  const r=cv.getBoundingClientRect();
+  const x=e.clientX-r.left;
+  hoverIdx=(x>=PADL&&x<=W-PADR)?Math.min(NB-1,Math.floor((x-PADL)/bw)):-1;
+  const h=document.getElementById('hover');
+  if(hoverIdx>=0){
+    const b=bands[hoverIdx];
+    h.innerHTML=`BAND ${fmtF(b.f0)} – ${fmtF(b.f1)} · CORR <b>${fmt(b.disp)}</b> · COH <b>${b.coh.toFixed(2)}</b> · MONO <b>${fmtDb(monoLossDb(b.disp))}</b>`;
+  }else h.textContent='hover a band for details';
+});
+cv.addEventListener('mouseleave',()=>{hoverIdx=-1;document.getElementById('hover').textContent='hover a band for details';});
+const tg=(id,fn)=>document.getElementById(id).addEventListener('click',e=>{e.currentTarget.classList.toggle('on');fn(e.currentTarget.classList.contains('on'));});
+tg('bAvg',v=>avg=v); tg('bFreeze',v=>freeze=v); tg('bCoh',v=>cohDim=v);
+tg('bHold',v=>{hold=v;if(v)bands.forEach(b=>b.hold=b.disp);});
+document.getElementById('ddMode').addEventListener('click',()=>{
+  const s=document.getElementById('modeVal');
+  s.textContent=s.textContent==='STEREO L/R'?'MID / SIDE':'STEREO L/R';
+});
+document.getElementById('ddPos').addEventListener('click',()=>{
+  const s=document.getElementById('posVal');
+  pos=pos==='master'?'group':'master';
+  s.textContent=pos==='master'?'MASTER':'KICK+BASS GROUP';
+  refreshPanel();
+});
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+ROTOR report on: XO-Beat 2026-04-10_090145 120bpm Minimal Steady Drive.wav
+----------------------------------------
+MONO HEALTH   : 100 / 100
+WIDE CORR     : 0.99
+LOW <200Hz    : 1.00
+DIAGNOSIS     : ALIGNED - polarity ok, no offset
+TOP ISSUES    : nothing worth flagging
