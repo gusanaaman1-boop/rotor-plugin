@@ -30,6 +30,7 @@ private:
     void paintMeters (juce::Graphics&);
     void paintFooter (juce::Graphics&);
 
+    const std::vector<CorrelationEngine::Band>& shownBands() const;
     int   choice (const char* paramId) const;
     bool  toggle (const char* paramId) const;
     void  setChoice (const char* paramId, int value);
@@ -41,7 +42,7 @@ private:
     juce::LookAndFeel_V4 lnf;   // dark popup menus matching the theme
 
     // hit rectangles, laid out once in the constructor
-    juce::Rectangle<int> rPosition, rSource, rBands, rAvg, rHold, rFreeze, rCohDim;
+    juce::Rectangle<int> rPosition, rSource, rBands, rAvg, rHold, rFreeze, rCohDim, rLowZoom;
     juce::Rectangle<int> rGraph, rSide, rWideMeter, rLowMeter;
 
     bool frozen = false;
@@ -51,7 +52,8 @@ private:
     std::vector<float> easedCorr;
     double lastTickMs = 0;
 
-    juce::Image gridCache;   // static grid + axis labels, drawn once
+    juce::Image gridCache;      // static grid + axis labels, drawn once
+    juce::Image gridCacheLow;   // same, for the LOW ZOOM view
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RotorEditor)
 };

@@ -31,6 +31,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout RotorProcessor::makeLayout()
         ParameterID { id::hold, 1 }, "Hold", true));
     layout.add (std::make_unique<AudioParameterBool> (
         ParameterID { id::cohDim, 1 }, "Coherence Dim", false));
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { id::lowZoom, 1 }, "Low Zoom", false));
     return layout;
 }
 

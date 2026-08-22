@@ -6,7 +6,7 @@ if(APPLE)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(Rotor VERSION 0.1.1)
+project(Rotor VERSION 0.1.2)
 
 # JUCE lives outside this tree — the same ~/JUCE checkout the other Naaman
 # plugins use. On CI there is no ~/JUCE; the workflow checks it out into ./JUCE.

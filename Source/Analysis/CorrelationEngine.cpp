@@ -27,17 +27,29 @@ CorrelationEngine::CorrelationEngine()
     juce::dsp::WindowingFunction<float>::fillWindowingTables (
         window.data(), (size_t) fftSize,
         juce::dsp::WindowingFunction<float>::hann, false);
+    lowWindow.resize ((size_t) lowFftSize);
+    juce::dsp::WindowingFunction<float>::fillWindowingTables (
+        lowWindow.data(), (size_t) lowFftSize,
+        juce::dsp::WindowingFunction<float>::hann, false);
 
     fifoL.assign ((size_t) fifo.getTotalSize(), 0.0f);
     fifoR.assign ((size_t) fifo.getTotalSize(), 0.0f);
-    ringL.assign ((size_t) fftSize, 0.0f);
-    ringR.assign ((size_t) fftSize, 0.0f);
+    ringL.assign ((size_t) lowFftSize, 0.0f);
+    ringR.assign ((size_t) lowFftSize, 0.0f);
     fftL.assign ((size_t) fftSize * 2, 0.0f);
     fftR.assign ((size_t) fftSize * 2, 0.0f);
+    lowFftL.assign ((size_t) lowFftSize * 2, 0.0f);
+    lowFftR.assign ((size_t) lowFftSize * 2, 0.0f);
     sxx.assign ((size_t) fftSize / 2, 0.0f);
     syy.assign ((size_t) fftSize / 2, 0.0f);
     sxyRe.assign ((size_t) fftSize / 2, 0.0f);
     sxyIm.assign ((size_t) fftSize / 2, 0.0f);
+    // only bins up to ~300 Hz are ever read from the long FFT
+    const size_t lowBins = 512;
+    lxx.assign (lowBins, 0.0f);
+    lyy.assign (lowBins, 0.0f);
+    lxyRe.assign (lowBins, 0.0f);
+    lxyIm.assign (lowBins, 0.0f);
 
     rebuildBands();
 }
@@ -57,9 +69,15 @@ void CorrelationEngine::reset()
     std::fill (syy.begin(), syy.end(), 0.0f);
     std::fill (sxyRe.begin(), sxyRe.end(), 0.0f);
     std::fill (sxyIm.begin(), sxyIm.end(), 0.0f);
+    std::fill (lxx.begin(), lxx.end(), 0.0f);
+    std::fill (lyy.begin(), lyy.end(), 0.0f);
+    std::fill (lxyRe.begin(), lxyRe.end(), 0.0f);
+    std::fill (lxyIm.begin(), lxyIm.end(), 0.0f);
+    lowBands.clear();
     ringPos = 0;
     totalIn = 0;
     nextFftAt = fftSize;
+    nextLowFftAt = lowFftSize;
     panelHold = 0;
     signalSeen = false;
     issues.clear();
@@ -145,11 +163,17 @@ void CorrelationEngine::process()
         {
             ringL[(size_t) ringPos] = fifoL[(size_t) (start + i)];
             ringR[(size_t) ringPos] = fifoR[(size_t) (start + i)];
-            ringPos = (ringPos + 1) % fftSize;
-            if (++totalIn >= nextFftAt)
+            ringPos = (ringPos + 1) % lowFftSize;
+            ++totalIn;
+            if (totalIn >= nextFftAt)
             {
                 runFft();
                 nextFftAt += hopSize;
+            }
+            if (totalIn >= nextLowFftAt)
+            {
+                runLowFft();
+                nextLowFftAt += lowHopSize;
             }
         }
     };
@@ -162,11 +186,12 @@ void CorrelationEngine::process()
 
 void CorrelationEngine::runFft()
 {
-    // unroll the ring so index 0 is the oldest sample, window, transform
+    // unroll the LAST fftSize samples of the (longer) ring, window, transform
     const bool ms = source == Source::midSide;
+    const int startIdx = (ringPos + lowFftSize - fftSize) % lowFftSize;
     for (int i = 0; i < fftSize; ++i)
     {
-        const int idx = (ringPos + i) % fftSize;
+        const int idx = (startIdx + i) % lowFftSize;
         float a = ringL[(size_t) idx];
         float b = ringR[(size_t) idx];
         if (ms)
@@ -201,6 +226,45 @@ void CorrelationEngine::runFft()
         syy[i]   += alpha * (pyy - syy[i]);
         sxyRe[i] += alpha * (re - sxyRe[i]);
         sxyIm[i] += alpha * (im - sxyIm[i]);
+    }
+}
+
+void CorrelationEngine::runLowFft()
+{
+    const bool ms = source == Source::midSide;
+    for (int i = 0; i < lowFftSize; ++i)
+    {
+        const int idx = (ringPos + i) % lowFftSize;
+        float a = ringL[(size_t) idx];
+        float b = ringR[(size_t) idx];
+        if (ms)
+        {
+            const float m = 0.5f * (a + b), s = 0.5f * (a - b);
+            a = m; b = s;
+        }
+        lowFftL[(size_t) i] = a * lowWindow[(size_t) i];
+        lowFftR[(size_t) i] = b * lowWindow[(size_t) i];
+    }
+    std::fill (lowFftL.begin() + lowFftSize, lowFftL.end(), 0.0f);
+    std::fill (lowFftR.begin() + lowFftSize, lowFftR.end(), 0.0f);
+
+    lowFft.performRealOnlyForwardTransform (lowFftL.data(), true);
+    lowFft.performRealOnlyForwardTransform (lowFftR.data(), true);
+
+    const float frameRate = (float) (sr / (double) lowHopSize);
+    const float tau = averaging ? 0.5f : 0.12f;
+    const float alpha = 1.0f - std::exp (-1.0f / (tau * frameRate));
+
+    const int maxBin = juce::jmin ((int) lxx.size(), lowFftSize / 2);
+    for (int k = 1; k < maxBin; ++k)
+    {
+        const float lr = lowFftL[(size_t) (2 * k)], li = lowFftL[(size_t) (2 * k + 1)];
+        const float rr = lowFftR[(size_t) (2 * k)], ri = lowFftR[(size_t) (2 * k + 1)];
+        const size_t i = (size_t) k;
+        lxx[i]   += alpha * (lr * lr + li * li - lxx[i]);
+        lyy[i]   += alpha * (rr * rr + ri * ri - lyy[i]);
+        lxyRe[i] += alpha * (lr * rr + li * ri - lxyRe[i]);
+        lxyIm[i] += alpha * (li * rr - lr * ri - lxyIm[i]);
     }
 }
 
@@ -260,6 +324,54 @@ void CorrelationEngine::refreshOutputs()
             b.energy /= maxEnergy;
 
     signalSeen = maxEnergy > silenceFloor;
+
+    // ---- LOW ZOOM bars: one per long-FFT bin, 20..120 Hz ----------------------
+    {
+        const double binHz = sr / (double) lowFftSize;
+        const int kMin = juce::jmax (1, (int) std::round (lowViewMin / binHz));
+        const int kMax = juce::jmin ((int) lxx.size() - 1,
+                                     (int) std::round (lowViewMax / binHz));
+        const size_t n = (size_t) juce::jmax (0, kMax - kMin + 1);
+        if (lowBands.size() != n)
+        {
+            lowBands.assign (n, {});
+            for (auto& b : lowBands)
+                b.hold = 1.0f;
+        }
+
+        float maxLowE = 0.0f;
+        for (size_t i = 0; i < n; ++i)
+            maxLowE = std::max (maxLowE, lxx[(size_t) kMin + i] + lyy[(size_t) kMin + i]);
+        const float lowFloor = std::max (silenceFloor, maxLowE * 1.0e-5f);
+
+        for (size_t i = 0; i < n; ++i)
+        {
+            const size_t k = (size_t) kMin + i;
+            auto& b = lowBands[i];
+            b.f0 = (float) (((double) k - 0.5) * binHz);
+            b.f1 = (float) (((double) k + 0.5) * binHz);
+            b.fc = (float) ((double) k * binHz);
+            const float pxx = lxx[k], pyy = lyy[k], re = lxyRe[k], im = lxyIm[k];
+            b.energy = maxLowE > 0.0f ? (pxx + pyy) / maxLowE : 0.0f;
+            b.active = pxx + pyy > lowFloor;
+            if (b.active)
+            {
+                const float denom = std::sqrt (pxx * pyy);
+                b.corr = denom > 0.0f ? juce::jlimit (-1.0f, 1.0f, re / denom) : 0.0f;
+                b.coh  = pxx * pyy > 0.0f
+                           ? juce::jlimit (0.0f, 1.0f, (re * re + im * im) / (pxx * pyy))
+                           : 0.0f;
+                b.lossDb = monoLossDbFor (pxx, pyy, re);
+            }
+            if (holdEnabled && b.active)
+            {
+                b.hold = std::min (b.hold + 0.011f, b.corr);
+                b.hold = std::min (b.hold, b.corr);
+            }
+            else
+                b.hold = b.corr;
+        }
+    }
 
     // ---- wide + low correlation (energy-weighted over bins) -------------------
     auto corrOver = [this] (float lo, float hi)

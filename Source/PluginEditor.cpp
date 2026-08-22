@@ -43,6 +43,16 @@ juce::String fmtCorr (float v)
     return (v >= 0 ? "+" : "") + juce::String (v, 2);
 }
 
+juce::String noteName (float hz)
+{
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F",
+                                   "F#", "G", "G#", "A", "A#", "B" };
+    const int midi = (int) std::round (69.0 + 12.0 * std::log2 (hz / 440.0));
+    if (midi < 0 || midi > 127)
+        return {};
+    return juce::String (names[midi % 12]) + juce::String (midi / 12 - 1);
+}
+
 juce::String fmtFreq (float f)
 {
     if (f >= 10000.0f) return juce::String (f / 1000.0f, 1) + " kHz";
@@ -91,14 +101,15 @@ RotorEditor::RotorEditor (RotorProcessor& p)
     // header chips
     int x = 196;
     auto chip = [&x] (int w) { auto r = juce::Rectangle<int> (x, 11, w, 24); x += w + 8; return r; };
-    rPosition = chip (170);
-    rSource   = chip (150);
-    rBands    = chip (150);
+    rPosition = chip (160);
+    rSource   = chip (140);
+    rBands    = chip (130);
     x += 8;
-    rAvg    = chip (48);
-    rHold   = chip (56);
-    rFreeze = chip (70);
-    rCohDim = chip (78);
+    rAvg     = chip (48);
+    rHold    = chip (56);
+    rFreeze  = chip (70);
+    rCohDim  = chip (78);
+    rLowZoom = chip (52);
 
     const int mainY = headerH + readoutH;
     rGraph = { 0, mainY, editorW - sideW, graphH };
@@ -130,7 +141,7 @@ void RotorEditor::timerCallback()
                                        : 1.0 / 30.0;
     lastTickMs = now;
 
-    const auto& bands = proc.engine.getBands();
+    const auto& bands = shownBands();
     if (easedCorr.size() != bands.size())
     {
         easedCorr.resize (bands.size());
@@ -157,6 +168,11 @@ void RotorEditor::syncEngine()
     e.setBandsPerOctave (choice (id::bands) == 0 ? 3 : choice (id::bands) == 1 ? 6 : 12);
     e.setAveraging (toggle (id::avg));
     e.setHoldEnabled (toggle (id::hold));
+}
+
+const std::vector<CorrelationEngine::Band>& RotorEditor::shownBands() const
+{
+    return toggle (id::lowZoom) ? proc.engine.getLowBands() : proc.engine.getBands();
 }
 
 int RotorEditor::choice (const char* paramId) const
@@ -199,7 +215,7 @@ int RotorEditor::bandAt (juce::Point<float> pos) const
 {
     if (! rGraph.toFloat().contains (pos))
         return -1;
-    const auto& bands = proc.engine.getBands();
+    const auto& bands = shownBands();
     if (bands.empty())
         return -1;
     const float gx = (float) rGraph.getX() + padL;
@@ -220,7 +236,7 @@ void RotorEditor::mouseMove (const juce::MouseEvent& e)
     const auto p = e.getPosition();
     const bool overControl = rPosition.contains (p) || rSource.contains (p)
                           || rBands.contains (p) || rAvg.contains (p) || rHold.contains (p)
-                          || rFreeze.contains (p) || rCohDim.contains (p);
+                          || rFreeze.contains (p) || rCohDim.contains (p) || rLowZoom.contains (p);
     setMouseCursor (overControl ? juce::MouseCursor::PointingHandCursor
                                 : (b >= 0 ? juce::MouseCursor::CrosshairCursor
                                           : juce::MouseCursor::NormalCursor));
@@ -275,6 +291,8 @@ void RotorEditor::mouseDown (const juce::MouseEvent& e)
         frozen = ! frozen;
     else if (rCohDim.contains (p))
         setToggle (id::cohDim, ! toggle (id::cohDim));
+    else if (rLowZoom.contains (p))
+        setToggle (id::lowZoom, ! toggle (id::lowZoom));
 }
 
 void RotorEditor::paint (juce::Graphics& g)
@@ -323,6 +341,7 @@ void RotorEditor::paintHeader (juce::Graphics& g)
     drawChip (g, rHold, toggle (id::hold), "HOLD", {});
     drawChip (g, rFreeze, frozen, "FREEZE", {});
     drawChip (g, rCohDim, toggle (id::cohDim), "COH DIM", {});
+    drawChip (g, rLowZoom, toggle (id::lowZoom), "LOW", {});
 
     // phase-2 placeholder
     juce::Rectangle<int> ph (editorW - 172, 11, 156, 24);
@@ -378,11 +397,13 @@ void RotorEditor::paintReadouts (juce::Graphics& g)
     // hover readout, right-aligned
     juce::String hov = "hover a band for details";
     juce::Colour hc = col::faint;
-    const auto& bands = e.getBands();
+    const auto& bands = shownBands();
     if (hoverBand >= 0 && hoverBand < (int) bands.size())
     {
         const auto& b = bands[(size_t) hoverBand];
-        hov = "BAND " + fmtFreq (b.f0) + " - " + fmtFreq (b.f1)
+        const bool low = toggle (id::lowZoom);
+        hov = (low ? "BIN " + juce::String (b.fc, 1) + " Hz (" + noteName (b.fc) + ")"
+                   : "BAND " + fmtFreq (b.f0) + " - " + fmtFreq (b.f1))
             + "  CORR " + fmtCorr (b.corr)
             + "  COH " + juce::String (b.coh, 2)
             + "  MONO " + juce::String (b.lossDb, 1) + " dB";
@@ -404,7 +425,9 @@ void RotorEditor::paintGraph (juce::Graphics& g)
 
     // The grid never changes — render it once (at 2x for retina) and blit.
     // Redrawing it 30 times a second was most of the paint cost.
-    if (gridCache.isNull())
+    const bool low = toggle (id::lowZoom);
+    juce::Image& cache = low ? gridCacheLow : gridCache;
+    if (cache.isNull())
     {
         const int scale = 2;
         juce::Image img (juce::Image::ARGB,
@@ -426,25 +449,56 @@ void RotorEditor::paintGraph (juce::Graphics& g)
             gg.drawText (c == 0 ? "0" : fmtCorr (c).replace (".00", "").replace ("0.50", "0.5"),
                          (int) (gx + gw + 8), (int) y - 5, 30, 10, juce::Justification::left);
         }
-        for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f })
+
+        if (low)
         {
-            const float x = std::round (xForFreq (f)) + 0.5f;
-            gg.setColour (col::gridSoft);
-            gg.drawLine (x, gy, x, gy + gh, 1.0f);
-            gg.setColour (col::faint);
-            gg.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + " kHz"
-                                      : juce::String ((int) f) + " Hz",
-                         (int) x - 24, rGraph.getBottom() - 18, 48, 10, juce::Justification::centred);
+            // linear 20..120 Hz axis. Hz ticks below, note names above — bass
+            // players think in notes, not hertz.
+            const float f0v = CorrelationEngine::lowViewMin, f1v = CorrelationEngine::lowViewMax;
+            auto xLin = [gx, gw, f0v, f1v] (float f) { return gx + gw * (f - f0v) / (f1v - f0v); };
+            for (float f = 30.0f; f <= 110.0f; f += 10.0f)
+            {
+                const float x = std::round (xLin (f)) + 0.5f;
+                gg.setColour (col::gridSoft);
+                gg.drawLine (x, gy, x, gy + gh, 1.0f);
+                gg.setColour (col::faint);
+                if ((int) f % 20 == 0)
+                    gg.drawText (juce::String ((int) f) + " Hz",
+                                 (int) x - 24, rGraph.getBottom() - 18, 48, 10,
+                                 juce::Justification::centred);
+            }
+            for (float f : { 27.5f, 32.7f, 41.2f, 49.0f, 55.0f, 65.4f, 82.4f, 98.0f, 110.0f })
+            {
+                const float x = std::round (xLin (f)) + 0.5f;
+                gg.setColour (col::azDim);
+                gg.drawLine (x, gy, x, gy + gh, 1.0f);
+                gg.setColour (col::az.withAlpha (0.75f));
+                gg.drawText (noteName (f), (int) x - 14, (int) gy + 2, 28, 10,
+                             juce::Justification::centred);
+            }
+        }
+        else
+        {
+            for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f })
+            {
+                const float x = std::round (xForFreq (f)) + 0.5f;
+                gg.setColour (col::gridSoft);
+                gg.drawLine (x, gy, x, gy + gh, 1.0f);
+                gg.setColour (col::faint);
+                gg.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + " kHz"
+                                          : juce::String ((int) f) + " Hz",
+                             (int) x - 24, rGraph.getBottom() - 18, 48, 10, juce::Justification::centred);
+            }
         }
         gg.setColour (col::zero);
         gg.drawLine (gx, std::round (y0) + 0.5f, gx + gw, std::round (y0) + 0.5f, 1.0f);
 
-        gridCache = img;
+        cache = img;
     }
-    g.drawImage (gridCache, rGraph.toFloat());
+    g.drawImage (cache, rGraph.toFloat());
 
     // bars — flat fills, no per-bar gradients, positions from the eased values
-    const auto& bands = proc.engine.getBands();
+    const auto& bands = shownBands();
     if (bands.empty())
         return;
     const bool dim = toggle (id::cohDim);
@@ -690,7 +744,7 @@ void RotorEditor::paintFooter (juce::Graphics& g)
     g.setColour (col::faint);
     g.drawText ("ROTOR v0.1 - ANALYSIS ONLY - ZERO LATENCY PASSTHROUGH",
                 16, y, 500, footerH, juce::Justification::centredLeft);
-    g.drawText ("FFT 4096 - HANN - 50% OVERLAP",
-                editorW - 316, y, 300, footerH, juce::Justification::centredRight);
+    g.drawText ("FFT 4096 - HANN - 50% OVERLAP - LOW ZOOM: FFT 16384",
+                editorW - 416, y, 400, footerH, juce::Justification::centredRight);
 }
 } // namespace rotor

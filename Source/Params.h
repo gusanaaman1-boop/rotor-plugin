@@ -8,4 +8,5 @@ inline constexpr const char* bands    = "bands";    // 0 = 1/3 oct, 1 = 1/6 oct,
 inline constexpr const char* avg      = "avg";      // slow averaging on/off
 inline constexpr const char* hold     = "hold";     // worst-moment peak hold on/off
 inline constexpr const char* cohDim   = "cohdim";   // dim bars by coherence
+inline constexpr const char* lowZoom  = "lowzoom";  // 20-120 Hz per-bin view (long FFT)
 } // namespace rotor::id

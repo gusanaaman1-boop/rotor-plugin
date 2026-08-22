@@ -184,5 +184,19 @@ int main (int argc, char* argv[])
     shootScene (Scene::healthy, rate, outDir.getChildFile ("05-healthy.png"), rng);
     shootScene (Scene::timingLag, rate, outDir.getChildFile ("06-timing-lag.png"), rng);
 
+    // 9. LOW ZOOM view on the demo mix (65 Hz collision, 110 Hz clean)
+    {
+        RotorProcessor p;
+        p.setPlayConfigDetails (2, 2, rate, 512);
+        p.prepareToPlay (rate, 512);
+        setParam (p, id::lowZoom, 1.0f);
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        ed->setVisible (true);
+        pump (200);
+        int64 clock = 0;
+        feedSeconds (p, rate, 3.5, clock, rng, Scene::demoMix);
+        save (*ed, outDir.getChildFile ("09-low-zoom.png"));
+    }
+
     return 0;
 }

@@ -19,6 +19,13 @@ public:
     static constexpr int fftSize  = 1 << fftOrder; // 4096
     static constexpr int hopSize  = fftSize / 2;
 
+    // Second, 4x longer FFT feeding the LOW ZOOM view: ~2.9 Hz per bin at
+    // 48 kHz, where the main FFT's ~11.7 Hz lumps kick and bass together.
+    static constexpr int lowFftOrder = 14;
+    static constexpr int lowFftSize  = 1 << lowFftOrder; // 16384
+    static constexpr int lowHopSize  = lowFftSize / 4;
+    static constexpr float lowViewMin = 20.0f, lowViewMax = 120.0f;
+
     struct Band
     {
         float f0 = 0, f1 = 0, fc = 0;
@@ -68,6 +75,7 @@ public:
     void process();                      // drain fifo, run due FFTs, refresh outputs
 
     const std::vector<Band>& getBands() const  { return bands; }
+    const std::vector<Band>& getLowBands() const { return lowBands; }   // one bar per low-FFT bin, 20..120 Hz
     const std::vector<Issue>& getIssues() const { return issues; }
     Diagnosis getDiagnosis() const   { return diagnosis; }
     float getWideCorrelation() const { return wideCorr; }
@@ -80,6 +88,7 @@ public:
 private:
     void rebuildBands();
     void runFft();
+    void runLowFft();
     void refreshOutputs();
 
     double sr = 48000.0;
@@ -90,25 +99,30 @@ private:
     bool holdEnabled = true;
 
     juce::dsp::FFT fft { fftOrder };
-    std::vector<float> window;
+    juce::dsp::FFT lowFft { lowFftOrder };
+    std::vector<float> window, lowWindow;
 
     // audio -> analysis handoff
     juce::AbstractFifo fifo { 1 << 16 };
     std::vector<float> fifoL, fifoR;
 
-    // rolling input for overlapped FFTs
+    // rolling input for overlapped FFTs — sized for the LONG one, the short
+    // FFT reads its last fftSize samples
     std::vector<float> ringL, ringR;
     int ringPos = 0;
-    juce::int64 totalIn = 0, nextFftAt = 0;
+    juce::int64 totalIn = 0, nextFftAt = 0, nextLowFftAt = 0;
 
-    std::vector<float> fftL, fftR; // 2 * fftSize scratch each
+    std::vector<float> fftL, fftR;       // 2 * fftSize scratch each
+    std::vector<float> lowFftL, lowFftR; // 2 * lowFftSize scratch each
 
-    // per-bin smoothed spectra
+    // per-bin smoothed spectra (main FFT, full range)
     std::vector<float> sxx, syy, sxyRe, sxyIm;
+    // per-bin smoothed spectra (long FFT, low bins only)
+    std::vector<float> lxx, lyy, lxyRe, lxyIm;
 
     int panelHold = 0;   // process() calls until the next panel refresh
 
-    std::vector<Band> bands;
+    std::vector<Band> bands, lowBands;
     std::vector<std::pair<int, int>> bandBins; // [first, last] bin per band
     std::vector<Issue> issues;
     Diagnosis diagnosis;

@@ -254,7 +254,43 @@ int main()
         expect (e.getScore() < 85, "unison: score reflects the damage");
     }
 
-    // ---- 9. band layout switches ----------------------------------------------
+    // ---- 9. LOW ZOOM: the long FFT resolves what the main one blurs -----------
+    {
+        CorrelationEngine e;
+        e.prepare (rate);
+        // 45 Hz in phase, 60 Hz inverted — 15 Hz apart, inside the main FFT's
+        // ~23 Hz Hann mainlobe but cleanly separated at the long FFT's ~3 Hz bins
+        auto s45 = sines (3.0, { 45.0 }, 0.3f);
+        auto s60 = sines (3.0, { 60.0 }, 0.3f);
+        std::vector<float> l (s45.size()), r (s45.size());
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            l[i] = s45[i] + s60[i];
+            r[i] = s45[i] - s60[i];
+        }
+        feed (e, l, r);
+
+        const auto& lb = e.getLowBands();
+        expect (! lb.empty(), "lowzoom: bands exist");
+        const double binHz = rate / (double) CorrelationEngine::lowFftSize;
+        if (lb.size() > 2)
+            expectNear (lb[2].fc - lb[1].fc, (float) binHz, 0.01f,
+                        "lowzoom: one bar per bin");
+
+        const CorrelationEngine::Band* at45 = nullptr;
+        const CorrelationEngine::Band* at60 = nullptr;
+        for (const auto& b : lb)
+        {
+            if (std::abs (b.fc - 45.0f) <= (float) binHz * 0.6f) at45 = &b;
+            if (std::abs (b.fc - 60.0f) <= (float) binHz * 0.6f) at60 = &b;
+        }
+        expect (at45 != nullptr && at45->active && at45->corr > 0.8f,
+                "lowzoom: 45 Hz reads in phase");
+        expect (at60 != nullptr && at60->active && at60->corr < -0.8f,
+                "lowzoom: 60 Hz reads inverted");
+    }
+
+    // ---- 10. band layout switches ---------------------------------------------
     {
         CorrelationEngine e;
         e.prepare (rate);
