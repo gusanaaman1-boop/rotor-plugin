@@ -47,6 +47,12 @@ private:
     bool frozen = false;
     int hoverBand = -1;
 
+    // display ballistics: bars ease toward the engine value instead of jumping
+    std::vector<float> easedCorr;
+    double lastTickMs = 0;
+
+    juce::Image gridCache;   // static grid + axis labels, drawn once
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RotorEditor)
 };
 } // namespace rotor

@@ -227,7 +227,34 @@ int main()
                     "mid/side: no NaN");
     }
 
-    // ---- 8. band layout switches ----------------------------------------------
+    // ---- 8. unison bass: wide LOWS are mono damage, never "intended width" ----
+    {
+        CorrelationEngine e;
+        e.prepare (rate);
+        // detuned voices left vs right — the classic unison-spread bass.
+        // Same bin, 2 Hz beat: correlation and coherence both collapse.
+        auto l = sines (3.0, { 70.0 }, 0.4f);
+        auto r = sines (3.0, { 72.0 }, 0.4f);
+        feed (e, l, r);
+
+        const auto* b = bandAt (e, 71.0f);
+        expect (b != nullptr && b->coh < 0.6f, "unison: coherence low");
+        expect (b->lossDb < -1.5f, "unison: real mono loss measured");
+
+        expect (! e.getIssues().empty(), "unison: issue raised despite low coherence");
+        if (! e.getIssues().empty())
+        {
+            const auto& top = e.getIssues().front();
+            expect (top.fc < 120.0f, "unison: issue is in the lows");
+            expect (! top.intendedWidth, "unison: lows never marked intended width");
+            expect (juce::String (top.action).contains ("MONO-IZE"),
+                    "unison: advice is to mono-ize / narrow");
+            expect (top.level >= 1, "unison: at least CHECK level");
+        }
+        expect (e.getScore() < 85, "unison: score reflects the damage");
+    }
+
+    // ---- 9. band layout switches ----------------------------------------------
     {
         CorrelationEngine e;
         e.prepare (rate);

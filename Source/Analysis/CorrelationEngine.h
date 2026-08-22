@@ -58,9 +58,10 @@ public:
     // Audio thread. Channels are raw L/R; the M/S transform happens inside.
     void push (const float* left, const float* right, int numSamples) noexcept;
 
-    // Message thread.
-    void setSource (Source s)            { source = s; }
-    void setPosition (Position p)        { position = p; }
+    // Message thread. Setters force the next process() to refresh the panel
+    // immediately instead of waiting out the ~0.5 s throttle.
+    void setSource (Source s)            { if (source != s) panelHold = 0; source = s; }
+    void setPosition (Position p)        { if (position != p) panelHold = 0; position = p; }
     void setBandsPerOctave (int bpo);    // 3, 6 or 12
     void setAveraging (bool slow)        { averaging = slow; }
     void setHoldEnabled (bool on);
@@ -104,6 +105,8 @@ private:
 
     // per-bin smoothed spectra
     std::vector<float> sxx, syy, sxyRe, sxyIm;
+
+    int panelHold = 0;   // process() calls until the next panel refresh
 
     std::vector<Band> bands;
     std::vector<std::pair<int, int>> bandBins; // [first, last] bin per band

@@ -122,6 +122,28 @@ void RotorEditor::timerCallback()
     syncEngine();
     if (! frozen)
         proc.engine.process();
+
+    // ease the bars toward the measured values — time-based, so the motion
+    // stays even when the timer stutters under host load
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const double dt = lastTickMs > 0.0 ? juce::jlimit (0.0, 0.2, (now - lastTickMs) / 1000.0)
+                                       : 1.0 / 30.0;
+    lastTickMs = now;
+
+    const auto& bands = proc.engine.getBands();
+    if (easedCorr.size() != bands.size())
+    {
+        easedCorr.resize (bands.size());
+        for (size_t i = 0; i < bands.size(); ++i)
+            easedCorr[i] = bands[i].corr;
+    }
+    if (! frozen)
+    {
+        const float k = 1.0f - std::exp ((float) (-dt / 0.15));
+        for (size_t i = 0; i < bands.size(); ++i)
+            easedCorr[i] += (bands[i].corr - easedCorr[i]) * k;
+    }
+
     repaint();
 }
 
@@ -373,9 +395,6 @@ void RotorEditor::paintReadouts (juce::Graphics& g)
 
 void RotorEditor::paintGraph (juce::Graphics& g)
 {
-    g.setColour (juce::Colour (0xff070a0e));
-    g.fillRect (rGraph);
-
     const float gx = (float) rGraph.getX() + padL;
     const float gy = (float) rGraph.getY() + padT;
     const float gw = (float) rGraph.getWidth() - padL - padR;
@@ -383,34 +402,48 @@ void RotorEditor::paintGraph (juce::Graphics& g)
     auto yFor = [gy, gh] (float c) { return gy + gh * (1.0f - (c + 1.0f) * 0.5f); };
     const float y0 = yFor (0.0f);
 
-    // horizontal grid + scale labels
-    g.setFont (mono (8.0f));
-    for (float c : { 1.0f, 0.5f, 0.0f, -0.5f, -1.0f })
+    // The grid never changes — render it once (at 2x for retina) and blit.
+    // Redrawing it 30 times a second was most of the paint cost.
+    if (gridCache.isNull())
     {
-        const float y = std::round (yFor (c)) + 0.5f;
-        g.setColour (col::grid);
-        g.drawLine (gx, y, gx + gw, y, 1.0f);
-        g.setColour (col::faint);
-        g.drawText (c == 0 ? "0" : fmtCorr (c).replace (".00", "").replace ("0.50", "0.5"),
-                    (int) (gx + gw + 8), (int) y - 5, 30, 10, juce::Justification::left);
+        const int scale = 2;
+        juce::Image img (juce::Image::ARGB,
+                         rGraph.getWidth() * scale, rGraph.getHeight() * scale, true);
+        juce::Graphics gg (img);
+        gg.addTransform (juce::AffineTransform::scale ((float) scale));
+        gg.addTransform (juce::AffineTransform::translation ((float) -rGraph.getX(),
+                                                             (float) -rGraph.getY()));
+        gg.setColour (juce::Colour (0xff070a0e));
+        gg.fillRect (rGraph);
+
+        gg.setFont (mono (8.0f));
+        for (float c : { 1.0f, 0.5f, 0.0f, -0.5f, -1.0f })
+        {
+            const float y = std::round (yFor (c)) + 0.5f;
+            gg.setColour (col::grid);
+            gg.drawLine (gx, y, gx + gw, y, 1.0f);
+            gg.setColour (col::faint);
+            gg.drawText (c == 0 ? "0" : fmtCorr (c).replace (".00", "").replace ("0.50", "0.5"),
+                         (int) (gx + gw + 8), (int) y - 5, 30, 10, juce::Justification::left);
+        }
+        for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f })
+        {
+            const float x = std::round (xForFreq (f)) + 0.5f;
+            gg.setColour (col::gridSoft);
+            gg.drawLine (x, gy, x, gy + gh, 1.0f);
+            gg.setColour (col::faint);
+            gg.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + " kHz"
+                                      : juce::String ((int) f) + " Hz",
+                         (int) x - 24, rGraph.getBottom() - 18, 48, 10, juce::Justification::centred);
+        }
+        gg.setColour (col::zero);
+        gg.drawLine (gx, std::round (y0) + 0.5f, gx + gw, std::round (y0) + 0.5f, 1.0f);
+
+        gridCache = img;
     }
+    g.drawImage (gridCache, rGraph.toFloat());
 
-    // frequency grid + labels
-    for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f, 20000.0f })
-    {
-        const float x = std::round (xForFreq (f)) + 0.5f;
-        g.setColour (col::gridSoft);
-        g.drawLine (x, gy, x, gy + gh, 1.0f);
-        g.setColour (col::faint);
-        g.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + " kHz"
-                                 : juce::String ((int) f) + " Hz",
-                    (int) x - 24, rGraph.getBottom() - 18, 48, 10, juce::Justification::centred);
-    }
-
-    g.setColour (col::zero);
-    g.drawLine (gx, std::round (y0) + 0.5f, gx + gw, std::round (y0) + 0.5f, 1.0f);
-
-    // bars
+    // bars — flat fills, no per-bar gradients, positions from the eased values
     const auto& bands = proc.engine.getBands();
     if (bands.empty())
         return;
@@ -421,26 +454,23 @@ void RotorEditor::paintGraph (juce::Graphics& g)
     for (size_t i = 0; i < bands.size(); ++i)
     {
         const auto& b = bands[i];
+        const float shown = i < easedCorr.size() ? easedCorr[i] : b.corr;
         const float x = gx + bw * (float) i + 1.0f;
         const float w = std::max (1.0f, bw - 2.0f);
         const float a = (dim ? 0.2f + 0.8f * b.coh : 1.0f) * (b.active ? 1.0f : 0.25f);
 
-        if (b.corr >= 0)
+        if (shown >= 0)
         {
-            const float yt = yFor (b.corr);
-            g.setGradientFill ({ col::az.withAlpha (a), 0, yt,
-                                 col::az.withAlpha (0.55f * a), 0, y0, false });
-            g.fillRect (x, yt, w, y0 - yt);
+            g.setColour (col::az.withAlpha (0.85f * a));
+            g.fillRect (x, yFor (shown), w, y0 - yFor (shown));
         }
         else
         {
-            const float yb = yFor (b.corr);
-            g.setGradientFill ({ col::red.withAlpha (0.55f * a), 0, y0,
-                                 col::red.withAlpha (a), 0, yb, false });
-            g.fillRect (x, y0, w, yb - y0);
+            g.setColour (col::red.withAlpha (0.85f * a));
+            g.fillRect (x, y0, w, yFor (shown) - y0);
         }
 
-        if (hold && b.active && b.hold < b.corr - 0.02f)
+        if (hold && b.active && b.hold < shown - 0.02f)
         {
             const float y = std::round (yFor (b.hold)) + 0.5f;
             g.setColour (b.hold < 0 ? col::red.withAlpha (0.9f) : col::text.withAlpha (0.55f));

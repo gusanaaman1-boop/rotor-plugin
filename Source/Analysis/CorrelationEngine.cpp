@@ -60,6 +60,7 @@ void CorrelationEngine::reset()
     ringPos = 0;
     totalIn = 0;
     nextFftAt = fftSize;
+    panelHold = 0;
     signalSeen = false;
     issues.clear();
     diagnosis = {};
@@ -73,6 +74,7 @@ void CorrelationEngine::setBandsPerOctave (int bpo)
     if (bpo != bandsPerOctave && (bpo == 3 || bpo == 6 || bpo == 12))
     {
         bandsPerOctave = bpo;
+        panelHold = 0;
         rebuildBands();
     }
 }
@@ -278,6 +280,14 @@ void CorrelationEngine::refreshOutputs()
     wideCorr = corrOver (fMin, fMax);
     lowCorr  = corrOver (fMin, 200.0f);
 
+    // The panel (diagnosis, issues, score) refreshes ~2x/s, not every tick:
+    // a ranking that reshuffles 30 times a second reads as flicker, and the
+    // numbers were never meaningful at that rate anyway. The bars above still
+    // update on every call.
+    if (--panelHold > 0)
+        return;
+    panelHold = 15;
+
     // ---- low-band diagnosis: polarity vs time offset --------------------------
     // Computed before the issue cards so a detected global time offset can
     // overrule the per-band "flip polarity" guess: a lag makes single bands
@@ -352,6 +362,12 @@ void CorrelationEngine::refreshOutputs()
         }
     }
 
+    // Coherence discounts a reading only ABOVE the low band. Below ~300 Hz,
+    // decorrelation (unison bass, wide 808s) is not "intended width to leave
+    // alone" — it is exactly the mono damage this plug-in exists to flag.
+    auto cohWeight = [] (const Band& b)
+    { return b.fc < 300.0f ? 1.0f : 0.3f + 0.7f * b.coh; };
+
     // ---- issues: severity, then merge adjacent flagged bands ------------------
     issues.clear();
     struct Cluster { size_t first, last, worst; float sev; };
@@ -363,7 +379,7 @@ void CorrelationEngine::refreshOutputs()
         const auto& b = bands[i];
         if (! b.active)
             continue;
-        sev[i] = b.energy * (-b.lossDb) * (0.3f + 0.7f * b.coh);
+        sev[i] = b.energy * (-b.lossDb) * cohWeight (b);
         if (sev[i] > sevMinor)
         {
             if (! clusters.empty() && clusters.back().last == i - 1)
@@ -390,10 +406,12 @@ void CorrelationEngine::refreshOutputs()
         is.lossDb = -wb.lossDb;
         is.severity = cl.sev;
         is.level = cl.sev > sevSevere ? 2 : (cl.sev > sevCheck ? 1 : 0);
-        is.intendedWidth = wb.coh < 0.55f;
+        is.intendedWidth = wb.coh < 0.55f && wb.fc >= 300.0f;
         is.suspect = suspectFor (wb.fc, position);
         if (is.intendedWidth)
             is.action = "LIKELY INTENDED WIDTH - LEAVE IT";
+        else if (wb.coh < 0.55f)   // wide LOWS: unison bass, wide 808 — real mono damage
+            is.action = "FIX: MONO-IZE THE LOWS / NARROW UNISON";
         else if (diagnosis.type == Diagnosis::timing)
             is.action = "FIX: NUDGE TIMING - SEE DIAGNOSIS";   // a lag fakes per-band inversions
         else if (wb.corr < -0.6f)
@@ -413,7 +431,7 @@ void CorrelationEngine::refreshOutputs()
         if (! b.active)
             continue;
         totE += b.energy;
-        wLoss += b.energy * (-b.lossDb) * (0.3f + 0.7f * b.coh);
+        wLoss += b.energy * (-b.lossDb) * cohWeight (b);
     }
     score = totE > 0.0f
               ? juce::jlimit (0, 100, (int) std::round (100.0f - 22.0f * wLoss / totE))
